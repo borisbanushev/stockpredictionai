@@ -1,0 +1,8 @@
+numpy
+pandas
+scikit-learn
+statsmodels
+xgboost
+torch
+matplotlib
+yfinance
