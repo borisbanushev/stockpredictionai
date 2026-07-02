@@ -1,7 +1,7 @@
-"""Train the OUST price-prediction model.
+"""Train a next-day price-prediction model for any ticker (default: OUST).
 
-Pipeline (mirrors readme.md, adapted from GS to OUST):
-  1. Load daily OHLCV for OUST (real sources, else calibrated synthetic).
+Pipeline (mirrors readme.md, adapted from the GS notebook):
+  1. Load daily OHLCV for --ticker (real sources, else calibrated synthetic).
   2. Engineer features: technical indicators, causal Fourier trend
      components, walk-forward ARIMA forecasts.
   3. Rank features with XGBoost importance.
@@ -10,9 +10,10 @@ Pipeline (mirrors readme.md, adapted from GS to OUST):
   6. Save checkpoint, metrics and plots under training/artifacts/.
 
 Usage:
-  python training/train.py                 # LSTM training + GAN fine-tune
+  python training/train.py                 # OUST (default), LSTM + GAN
+  python training/train.py --ticker NVDA   # any other symbol
   python training/train.py --no-gan        # supervised LSTM only
-  python training/train.py --epochs 150 --window 30
+  python training/train.py --ticker AAPL --start 2015-01-01 --epochs 150
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-ART = os.path.join(os.path.dirname(__file__), "artifacts")
+ART_ROOT = os.path.join(os.path.dirname(__file__), "artifacts")
 
 
 def make_windows(features: np.ndarray, target: np.ndarray, window: int):
@@ -39,6 +40,11 @@ def make_windows(features: np.ndarray, target: np.ndarray, window: int):
 
 def main() -> None:
     p = argparse.ArgumentParser()
+    p.add_argument("--ticker", default="OUST",
+                   help="stock symbol to train on (default: OUST)")
+    p.add_argument("--start", default=None,
+                   help="history start date YYYY-MM-DD (default: source's full "
+                        "history, or the ticker's known listing date)")
     p.add_argument("--epochs", type=int, default=120)
     p.add_argument("--gan-epochs", type=int, default=60)
     p.add_argument("--window", type=int, default=30)
@@ -59,17 +65,19 @@ def main() -> None:
     import torch
     from sklearn.preprocessing import MinMaxScaler
 
-    from data import load_oust
+    from data import load_ticker
     from features import build_features, feature_matrix
     from model import CNNDiscriminator, LSTMGenerator
 
+    ticker = args.ticker.upper()
+    art = os.path.join(ART_ROOT, ticker)
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
-    os.makedirs(ART, exist_ok=True)
+    os.makedirs(art, exist_ok=True)
 
     # ------------------------------------------------------------- 1. data
-    raw, source = load_oust()
-    print(f"[data] source={source} rows={len(raw)} "
+    raw, source = load_ticker(ticker, args.start)
+    print(f"[data] ticker={ticker} source={source} rows={len(raw)} "
           f"range={raw.index[0].date()}..{raw.index[-1].date()}")
 
     # --------------------------------------------------------- 2. features
@@ -117,9 +125,9 @@ def main() -> None:
     fig, ax = plt.subplots(figsize=(9, 5))
     names, vals = zip(*ranked)
     ax.barh(names[::-1], vals[::-1], color="#3b82f6")
-    ax.set_title("OUST next-day close — XGBoost feature importance (train set)")
+    ax.set_title(f"{ticker} next-day close — XGBoost feature importance (train set)")
     fig.tight_layout()
-    fig.savefig(os.path.join(ART, "feature_importance.png"), dpi=120)
+    fig.savefig(os.path.join(art, "feature_importance.png"), dpi=120)
     plt.close(fig)
 
     # ------------------------------------------------- 4. LSTM (supervised)
@@ -245,7 +253,7 @@ def main() -> None:
           f"dir_acc={dir_acc:.1f}%  (naive last-value RMSE=${naive_rmse:.3f})")
 
     metrics = {
-        "ticker": "OUST",
+        "ticker": ticker,
         "data_source": source,
         "data_source_is_real_market_data": source in ("cache", "yfinance", "stooq"),
         "rows": int(len(raw)),
@@ -262,29 +270,30 @@ def main() -> None:
         "naive_last_value_rmse_usd": round(naive_rmse, 4),
         "best_test_mse_scaled": round(best_val, 6),
     }
-    with open(os.path.join(ART, "metrics.json"), "w") as fh:
+    with open(os.path.join(art, "metrics.json"), "w") as fh:
         json.dump(metrics, fh, indent=2)
 
     torch.save(
-        {"model": gen.state_dict(), "features": cols, "window": args.window,
-         "hidden": args.hidden, "scaler_min": x_scaler.data_min_.tolist(),
+        {"model": gen.state_dict(), "ticker": ticker, "features": cols,
+         "window": args.window, "hidden": args.hidden,
+         "scaler_min": x_scaler.data_min_.tolist(),
          "scaler_max": x_scaler.data_max_.tolist(), "data_source": source},
-        os.path.join(ART, "oust_lstm.pt"),
+        os.path.join(art, f"{ticker.lower()}_lstm.pt"),
     )
 
     # -------------------------------------------------------------- plots
     test_dates = y_dates[split_w:]
 
     fig, ax = plt.subplots(figsize=(12, 5))
-    ax.plot(dates, feats["Close"], lw=1, color="#94a3b8", label="OUST close")
+    ax.plot(dates, feats["Close"], lw=1, color="#94a3b8", label=f"{ticker} close")
     ax.plot(test_dates, true_price, lw=1.2, color="#0f172a", label="actual (test)")
     ax.plot(test_dates, pred_price, lw=1.2, color="#e11d48", label="predicted (test)")
     ax.axvline(dates[split], ls="--", color="#64748b", lw=1)
-    ax.set_title(f"OUST next-day close — LSTM{'/GAN' if not args.no_gan else ''} "
+    ax.set_title(f"{ticker} next-day close — LSTM{'/GAN' if not args.no_gan else ''} "
                  f"(data: {source}) RMSE=${rmse:.2f} MAPE={mape:.1f}%")
     ax.legend()
     fig.tight_layout()
-    fig.savefig(os.path.join(ART, "predictions.png"), dpi=120)
+    fig.savefig(os.path.join(art, "predictions.png"), dpi=120)
     plt.close(fig)
 
     fig, axes = plt.subplots(1, 2 if gan_history["d_loss"] else 1,
@@ -302,10 +311,10 @@ def main() -> None:
         ax.set_title("GAN fine-tune loss")
         ax.legend()
     fig.tight_layout()
-    fig.savefig(os.path.join(ART, "loss_curves.png"), dpi=120)
+    fig.savefig(os.path.join(art, "loss_curves.png"), dpi=120)
     plt.close(fig)
 
-    print(f"[done] artifacts in {ART}")
+    print(f"[done] artifacts in {art}")
 
 
 if __name__ == "__main__":
