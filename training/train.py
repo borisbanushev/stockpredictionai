@@ -57,6 +57,8 @@ def main() -> None:
                    help="predict next-day log return (default, stationary) "
                         "or the scaled price level (as in the readme)")
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--no-open", action="store_true",
+                   help="do not auto-open the HTML report in a browser")
     args = p.parse_args()
 
     import matplotlib
@@ -65,9 +67,13 @@ def main() -> None:
     import torch
     from sklearn.preprocessing import MinMaxScaler
 
+    import report
     from data import load_ticker
     from features import build_features, feature_matrix
     from model import CNNDiscriminator, LSTMGenerator
+
+    report.apply_style()
+    BLUE, AQUA = report.SERIES[0], report.SERIES[1]
 
     ticker = args.ticker.upper()
     art = os.path.join(ART_ROOT, ticker)
@@ -122,12 +128,21 @@ def main() -> None:
     ranked = sorted(importance.items(), key=lambda kv: -kv[1])
     print("[xgboost] top features:", ranked[:8])
 
-    fig, ax = plt.subplots(figsize=(9, 5))
+    fig, ax = plt.subplots(figsize=(9, 5.2))
     names, vals = zip(*ranked)
-    ax.barh(names[::-1], vals[::-1], color="#3b82f6")
-    ax.set_title(f"{ticker} next-day close — XGBoost feature importance (train set)")
+    bars = ax.barh(names[::-1], vals[::-1], color=BLUE, height=0.62)
+    for bar, v in zip(bars, vals[::-1]):
+        ax.text(bar.get_width() + max(vals) * 0.012,
+                bar.get_y() + bar.get_height() / 2, f"{v:.3f}",
+                va="center", fontsize=8.5, color=report.INK_2)
+    ax.set_xlim(0, max(vals) * 1.12)
+    ax.set_title(f"{ticker} · Feature importance", pad=14)
+    ax.text(0, 1.015, "XGBoost gain, next-day close, training split only",
+            transform=ax.transAxes, fontsize=9.5, color=report.INK_2)
+    ax.grid(axis="y", visible=False)
+    ax.tick_params(axis="y", labelsize=9, colors=report.INK_2)
     fig.tight_layout()
-    fig.savefig(os.path.join(art, "feature_importance.png"), dpi=120)
+    fig.savefig(os.path.join(art, "feature_importance.png"), dpi=150)
     plt.close(fig)
 
     # ------------------------------------------------- 4. LSTM (supervised)
@@ -289,37 +304,53 @@ def main() -> None:
     # -------------------------------------------------------------- plots
     test_dates = y_dates[split_w:]
 
-    fig, ax = plt.subplots(figsize=(12, 5))
-    ax.plot(dates, feats["Close"], lw=1, color="#94a3b8", label=f"{ticker} close")
-    ax.plot(test_dates, true_price, lw=1.2, color="#0f172a", label="actual (test)")
-    ax.plot(test_dates, pred_price, lw=1.2, color="#e11d48", label="predicted (test)")
-    ax.axvline(dates[split], ls="--", color="#64748b", lw=1)
-    ax.set_title(f"{ticker} next-day close — LSTM{'/GAN' if not args.no_gan else ''} "
-                 f"(data: {source}) RMSE=${rmse:.2f} MAPE={mape:.1f}%")
-    ax.legend()
+    from matplotlib.ticker import StrMethodFormatter
+
+    fig, ax = plt.subplots(figsize=(12, 5.4))
+    ax.plot(dates[:split + 1], feats["Close"].iloc[:split + 1], lw=1.4,
+            color=report.BASELINE, label="training history")
+    ax.plot(test_dates, true_price, lw=1.8, color=BLUE, label="actual (test)")
+    ax.plot(test_dates, pred_price, lw=1.4, color=AQUA, alpha=0.95,
+            label="predicted (test)")
+    ax.axvspan(dates[split], dates[-1], color=report.GRID, alpha=0.25, lw=0)
+    ax.axvline(dates[split], ls=(0, (4, 3)), color=report.MUTED, lw=1)
+    ax.text(dates[split], ax.get_ylim()[1], "  train | test",
+            fontsize=8.5, color=report.MUTED, va="top")
+    ax.yaxis.set_major_formatter(StrMethodFormatter("${x:,.0f}"))
+    ax.set_title(f"{ticker} · Next-day close, model vs actual", pad=16)
+    ax.text(0, 1.02, f"LSTM{'/GAN' if not args.no_gan else ''} · data: {source}"
+            f" · test RMSE \\${rmse:.2f} · MAPE {mape:.1f}%"
+            f" · naive baseline \\${naive_rmse:.2f}",
+            transform=ax.transAxes, fontsize=9.5, color=report.INK_2)
+    ax.legend(loc="upper left", ncols=3)
+    ax.margins(x=0.01)
     fig.tight_layout()
-    fig.savefig(os.path.join(art, "predictions.png"), dpi=120)
+    fig.savefig(os.path.join(art, "predictions.png"), dpi=150)
     plt.close(fig)
 
     fig, axes = plt.subplots(1, 2 if gan_history["d_loss"] else 1,
-                             figsize=(12, 4), squeeze=False)
+                             figsize=(12, 4.2), squeeze=False)
     ax = axes[0][0]
-    ax.plot(history["train"], label="train MSE")
-    ax.plot(history["test"], label="test MSE")
+    ax.plot(history["train"], color=BLUE, label="train MSE")
+    ax.plot(history["test"], color=AQUA, label="test MSE")
     ax.set_yscale("log")
-    ax.set_title("Supervised LSTM loss")
-    ax.legend()
+    ax.set_title("Supervised LSTM loss", pad=12)
+    ax.set_xlabel("epoch")
+    ax.legend(loc="upper right")
     if gan_history["d_loss"]:
         ax = axes[0][1]
-        ax.plot(gan_history["d_loss"], label="discriminator")
-        ax.plot(gan_history["g_loss"], label="generator")
-        ax.set_title("GAN fine-tune loss")
-        ax.legend()
+        ax.plot(gan_history["d_loss"], color=BLUE, label="discriminator")
+        ax.plot(gan_history["g_loss"], color=AQUA, label="generator")
+        ax.set_title("GAN fine-tune loss", pad=12)
+        ax.set_xlabel("epoch")
+        ax.legend(loc="upper right")
     fig.tight_layout()
-    fig.savefig(os.path.join(art, "loss_curves.png"), dpi=120)
+    fig.savefig(os.path.join(art, "loss_curves.png"), dpi=150)
     plt.close(fig)
 
+    report_path = report.build_report(art, metrics, auto_open=not args.no_open)
     print(f"[done] artifacts in {art}")
+    print(f"[done] report: {report_path}")
 
 
 if __name__ == "__main__":
