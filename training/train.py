@@ -43,8 +43,8 @@ def main() -> None:
     p.add_argument("--ticker", default="OUST",
                    help="stock symbol to train on (default: OUST)")
     p.add_argument("--start", default=None,
-                   help="history start date YYYY-MM-DD (default: source's full "
-                        "history, or the ticker's known listing date)")
+                   help="history start date YYYY-MM-DD (default: the source's "
+                        "full available history)")
     p.add_argument("--epochs", type=int, default=120)
     p.add_argument("--gan-epochs", type=int, default=60)
     p.add_argument("--window", type=int, default=30)

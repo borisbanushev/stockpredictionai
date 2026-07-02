@@ -36,9 +36,11 @@ DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
 # tickers get a generic synthetic series.
 SYNTHETIC_ANCHORS: dict[str, dict] = {
     "OUST": {
-        "start": "2021-03-12",  # first NYSE session after the Colonnade SPAC merger
+        "start": "2020-10-09",  # history begins under the Colonnade SPAC (pre-merger)
         "anchors": [
-            ("2021-03-12", 115.0),
+            ("2020-10-09", 99.0),   # SPAC trading near $10 (x10 split-adjusted)
+            ("2021-02-11", 120.0),  # merger-approval runup
+            ("2021-03-12", 115.0),  # first session as OUST
             ("2021-11-15", 78.0),
             ("2022-06-30", 15.0),
             ("2022-12-30", 8.5),
@@ -76,11 +78,12 @@ def _from_cache(ticker: str) -> pd.DataFrame | None:
     return _standardize(pd.read_csv(path, index_col=0, parse_dates=True))
 
 
-def _from_yfinance(ticker: str, start: str | None) -> pd.DataFrame | None:
+def _from_yfinance(ticker: str) -> pd.DataFrame | None:
     try:
         import yfinance as yf
 
-        df = yf.download(ticker, start=start, progress=False, auto_adjust=True)
+        # period="max" = the source's entire history for the symbol
+        df = yf.download(ticker, period="max", progress=False, auto_adjust=True)
         if df is None or len(df) < 100:
             return None
         if isinstance(df.columns, pd.MultiIndex):
@@ -155,24 +158,28 @@ def load_ticker(ticker: str = DEFAULT_TICKER, start: str | None = None,
                 allow_synthetic: bool = True) -> tuple[pd.DataFrame, str]:
     """Return (daily OHLCV dataframe, source_name) for `ticker`.
 
-    `start` defaults to the ticker's calibration start if known, else full
-    history from the data source.
+    By default the source's FULL available history is downloaded (for OUST
+    that reaches back to Oct 2020, when it traded as the Colonnade SPAC
+    before the March 2021 merger). Pass `start` to truncate.
     """
     ticker = ticker.upper()
-    if start is None:
-        start = SYNTHETIC_ANCHORS.get(ticker, {}).get("start")
+
+    def _slice(d: pd.DataFrame) -> pd.DataFrame:
+        return d[d.index >= pd.Timestamp(start)] if start else d
 
     df = _from_cache(ticker)
     if df is not None:
-        return df, "cache"
+        return _slice(df), "cache"
 
-    for name, fn in (("yfinance", lambda: _from_yfinance(ticker, start)),
+    for name, fn in (("yfinance", lambda: _from_yfinance(ticker)),
                      ("stooq", lambda: _from_stooq(ticker))):
         df = fn()
         if df is not None:
+            # cache always holds the full history; --start only slices the
+            # returned frame
             os.makedirs(DATA_DIR, exist_ok=True)
             df.to_csv(cache_path(ticker))
-            return df, name
+            return _slice(df), name
 
     if not allow_synthetic:
         raise RuntimeError(
@@ -188,7 +195,7 @@ def load_ticker(ticker: str = DEFAULT_TICKER, start: str | None = None,
         f"\n!! access, or drop a csv at {'training/data/' + ticker + '.csv':<40}!!"
         "\n" + "!" * 72 + "\n"
     )
-    return _synthetic(ticker, start), "synthetic"
+    return _slice(_synthetic(ticker, start)), "synthetic"
 
 
 if __name__ == "__main__":
