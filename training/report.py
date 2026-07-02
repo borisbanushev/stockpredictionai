@@ -61,6 +61,108 @@ def apply_style() -> None:
     })
 
 
+# ---- TradingView-style dark theme ------------------------------------------
+TV = {
+    "bg": "#131722", "grid": "#1e222d", "axis": "#2a2e39",
+    "text": "#b2b5be", "text_bright": "#d1d4dc",
+    "up": "#26a69a", "down": "#ef5350", "pred": "#2962ff",
+}
+
+
+def tradingview_prediction_chart(path: str, ticker: str, ohlcv, pred_price,
+                                 subtitle: str) -> None:
+    """Candlestick chart of the test period with the model's prediction line
+    and a volume sub-panel, styled after TradingView's dark theme.
+
+    ohlcv: DataFrame with Open/High/Low/Close/Volume indexed by test dates,
+    pred_price: array aligned to the same dates.
+    """
+    import matplotlib.dates as mdates
+    import matplotlib.pyplot as plt
+    import numpy as np
+    from matplotlib.ticker import StrMethodFormatter
+
+    x = mdates.date2num(ohlcv.index.to_pydatetime())
+    o = ohlcv["Open"].to_numpy()
+    h = ohlcv["High"].to_numpy()
+    l = ohlcv["Low"].to_numpy()
+    c = ohlcv["Close"].to_numpy()
+    v = ohlcv["Volume"].to_numpy()
+    up = c >= o
+    colors = np.where(up, TV["up"], TV["down"])
+    width = 0.68 * np.median(np.diff(x)) if len(x) > 1 else 0.6
+
+    fig, (ax, axv) = plt.subplots(
+        2, 1, figsize=(13, 6.8), sharex=True, height_ratios=[4, 1],
+        gridspec_kw={"hspace": 0.04}, facecolor=TV["bg"])
+
+    for a in (ax, axv):
+        a.set_facecolor(TV["bg"])
+        a.grid(color=TV["grid"], linewidth=0.7)
+        a.set_axisbelow(True)
+        a.tick_params(colors=TV["text"], labelsize=9)
+        for side in ("top", "left"):
+            a.spines[side].set_visible(False)
+        for side in ("bottom", "right"):
+            a.spines[side].set_color(TV["axis"])
+        a.yaxis.tick_right()
+        a.yaxis.set_label_position("right")
+
+    # candles: wick + body
+    ax.vlines(x, l, h, color=colors, linewidth=0.9)
+    ax.bar(x, np.abs(c - o), bottom=np.minimum(o, c), width=width,
+           color=colors, linewidth=0)
+    # flat-body candles (open == close) still need a visible tick
+    flat = np.isclose(o, c)
+    if flat.any():
+        ax.hlines(c[flat], x[flat] - width / 2, x[flat] + width / 2,
+                  color=colors[flat], linewidth=1.2)
+
+    ax.plot(x, pred_price, color=TV["pred"], linewidth=1.5,
+            label="model prediction (next-day)", zorder=5)
+
+    # last-price tag on the price scale
+    last_color = TV["up"] if c[-1] >= o[-1] else TV["down"]
+    ax.annotate(f" {c[-1]:,.2f}", xy=(x[-1], c[-1]),
+                xytext=(6, 0), textcoords="offset points",
+                va="center", ha="left", fontsize=8.5, fontweight="bold",
+                color="#ffffff",
+                bbox=dict(boxstyle="round,pad=0.25", fc=last_color, lw=0))
+
+    ax.yaxis.set_major_formatter(StrMethodFormatter("{x:,.0f}"))
+    ax.set_title(f"{ticker} · 1D · actual (candles) vs predicted",
+                 loc="left", color="#ffffff", fontsize=13,
+                 fontweight="bold", pad=22)
+    ax.text(0, 1.02, subtitle, transform=ax.transAxes,
+            fontsize=9.5, color=TV["text"])
+    ax.text(0.5, 0.5, ticker, transform=ax.transAxes, ha="center",
+            va="center", fontsize=90, color=TV["text"], alpha=0.06,
+            fontweight="bold", zorder=0)
+    leg = ax.legend(loc="upper left", frameon=False, fontsize=9.5)
+    for t in leg.get_texts():
+        t.set_color(TV["text_bright"])
+
+    from matplotlib.ticker import FuncFormatter
+
+    def _human(n, _pos):
+        for div, suf in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
+            if n >= div:
+                return f"{n / div:g}{suf}"
+        return f"{n:g}"
+
+    axv.bar(x, v, width=width, color=colors, alpha=0.45, linewidth=0)
+    axv.yaxis.set_major_formatter(FuncFormatter(_human))
+    axv.set_ylabel("Vol", color=TV["text"], fontsize=9)
+    axv.margins(y=0.02)
+    axv.xaxis.set_major_locator(mdates.AutoDateLocator())
+    axv.xaxis.set_major_formatter(
+        mdates.ConciseDateFormatter(mdates.AutoDateLocator()))
+
+    ax.margins(x=0.012)
+    fig.savefig(path, dpi=150, bbox_inches="tight", facecolor=TV["bg"])
+    plt.close(fig)
+
+
 def _b64(path: str) -> str:
     with open(path, "rb") as fh:
         return base64.b64encode(fh.read()).decode()
@@ -134,10 +236,10 @@ def build_report(art_dir: str, metrics: dict, auto_open: bool = True) -> str:
     sections = ""
     caps = {
         "predictions": ("Test-set predictions",
-                        "Gray = training history. Blue = actual close in the "
-                        "held-out test period; aqua = model prediction. The "
-                        "model never saw anything right of the dashed line "
-                        "during training."),
+                        "Candles = actual daily OHLC in the held-out test "
+                        "period (teal up / red down); blue line = the model's "
+                        "next-day prediction; bottom panel = volume. Nothing "
+                        "in this window was seen during training."),
         "loss_curves": ("Training curves",
                         "Supervised LSTM train/test MSE (log scale)"
                         + (", and GAN fine-tune losses" if m.get("gan") else "")

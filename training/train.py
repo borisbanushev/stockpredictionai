@@ -304,29 +304,14 @@ def main() -> None:
     # -------------------------------------------------------------- plots
     test_dates = y_dates[split_w:]
 
-    from matplotlib.ticker import StrMethodFormatter
-
-    fig, ax = plt.subplots(figsize=(12, 5.4))
-    ax.plot(dates[:split + 1], feats["Close"].iloc[:split + 1], lw=1.4,
-            color=report.BASELINE, label="training history")
-    ax.plot(test_dates, true_price, lw=1.8, color=BLUE, label="actual (test)")
-    ax.plot(test_dates, pred_price, lw=1.4, color=AQUA, alpha=0.95,
-            label="predicted (test)")
-    ax.axvspan(dates[split], dates[-1], color=report.GRID, alpha=0.25, lw=0)
-    ax.axvline(dates[split], ls=(0, (4, 3)), color=report.MUTED, lw=1)
-    ax.text(dates[split], ax.get_ylim()[1], "  train | test",
-            fontsize=8.5, color=report.MUTED, va="top")
-    ax.yaxis.set_major_formatter(StrMethodFormatter("${x:,.0f}"))
-    ax.set_title(f"{ticker} · Next-day close, model vs actual", pad=16)
-    ax.text(0, 1.02, f"LSTM{'/GAN' if not args.no_gan else ''} · data: {source}"
-            f" · test RMSE \\${rmse:.2f} · MAPE {mape:.1f}%"
-            f" · naive baseline \\${naive_rmse:.2f}",
-            transform=ax.transAxes, fontsize=9.5, color=report.INK_2)
-    ax.legend(loc="upper left", ncols=3)
-    ax.margins(x=0.01)
-    fig.tight_layout()
-    fig.savefig(os.path.join(art, "predictions.png"), dpi=150)
-    plt.close(fig)
+    report.tradingview_prediction_chart(
+        os.path.join(art, "predictions.png"), ticker,
+        raw.loc[test_dates], pred_price,
+        subtitle=(f"test period {test_dates[0].date()} – {test_dates[-1].date()}"
+                  f" · LSTM{'/GAN' if not args.no_gan else ''} · data: {source}"
+                  f" · RMSE {rmse:.2f} · MAPE {mape:.1f}%"
+                  f" · naive baseline {naive_rmse:.2f}"),
+    )
 
     fig, axes = plt.subplots(1, 2 if gan_history["d_loss"] else 1,
                              figsize=(12, 4.2), squeeze=False)
